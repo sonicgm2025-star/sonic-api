@@ -1,0 +1,78 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import json
+import os
+import uuid
+
+app = FastAPI(title="Sonic Auth Server")
+
+# السماح للمتصفح بالاتصال بالسيرفر
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DB_FILE = "db.json"
+
+# دالة لفتح قاعدة البيانات
+def load_db():
+    if not os.path.exists(DB_FILE):
+        return {"keys": {"SONIC-VIP-1": {"used": False, "hwid": "", "userId": ""}}}
+    with open(DB_FILE, "r") as f:
+        return json.load(f)
+
+# دالة لحفظ قاعدة البيانات
+def save_db(data):
+    with open(DB_FILE, "w") as f:
+        json.dump(data, f, indent=4)
+
+class ActivateReq(BaseModel):
+    id: str
+    hwid: str
+    key: str
+
+# مسار تفعيل المفتاح
+@app.post("/api/activate/key")
+def activate(req: ActivateReq):
+    db = load_db()
+    key_data = db["keys"].get(req.key)
+    
+    if not key_data:
+        return {"ok": False, "msg": "key not found"}
+    
+    if key_data["used"]:
+        if key_data["hwid"] == req.hwid:
+            return {"ok": True} # المفتاح مفعل مسبقاً لهذا الجهاز
+        return {"ok": False, "msg": "key already used"}
+        
+    # تفعيل المفتاح لأول مرة
+    key_data["used"] = True
+    key_data["hwid"] = req.hwid
+    key_data["userId"] = req.id
+    save_db(db)
+    return {"ok": True}
+
+# مسار فحص الاشتراك
+@app.get("/api/check")
+def check(id: str, hwid: str):
+    db = load_db()
+    for k, v in db["keys"].items():
+        if v["userId"] == id and v["hwid"] == hwid and v["used"]:
+            return {"ok": True}
+    return {"ok": False}
+
+# مسار سري للمدير لصنع مفاتيح جديدة
+@app.get("/api/generate")
+def generate(admin_pass: str):
+    if admin_pass != "12345": # تقدر تغير الباسورد ده براحتك
+        return {"msg": "كلمة المرور خاطئة"}
+    
+    new_key = "SONIC-" + str(uuid.uuid4())[:8].upper()
+    db = load_db()
+    db["keys"][new_key] = {"used": False, "hwid": "", "userId": ""}
+    save_db(db)
+    return {"new_key": new_key, "msg": "تم إنشاء المفتاح بنجاح"}
